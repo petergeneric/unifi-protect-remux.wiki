@@ -18,8 +18,7 @@ My previous technique relied on Ubiquiti continuing to freely provide `ubnt_ubvi
 
 ## Presumed good-will
 
-Note, that while Ubiquiti have stopped actively providing this helpful tooling, they haven't shown any signs of adding active techniques to frustrate the ability for owners to freely access/read the video files their systems record. I would be very disappointed if they attempted this, given it would directly frustrate the ability for their users to recover essential footage from damaged/corrupt systems.
-
+Note, that while Ubiquiti have stopped actively providing this helpful tooling, they haven't shown any signs of adding active techniques to frustrate the ability for owners to freely access/read the video files their systems record.
 
 # Folder and Filename structure
 
