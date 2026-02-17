@@ -35,18 +35,18 @@ Observed type1_type2 values:
 
 Physically, UBV files are a simple list of Records with the following structure:
 ```
-+─────────────────+──────+────────────+──────+───────────+
-│ HEADER          │ SIZE │ PAYLOAD    | PAD  │ BACK_SIZE │
-│ variable length │ 4B   │ SIZE bytes | 0-3B │ 4B        │
-+─────────────────+──────+────────────+──────+───────────+
++────────+────────────+──────+────────────+──────+───────────+
+│ HEADER │ HEADER EXT | SIZE │ PAYLOAD    | PAD  │ BACK_SIZE │
+│ 8B     │ variable   | 4B   │ SIZE bytes | 0-3B │ 4B        │
++────────+────────────+──────+────────────+──────+───────────+
 ```
 
 Where:
- - `Header` is 12, 16, 20, 24, or 28 bytes long (must be parsed to identify length)
+ - `Header` must be parsed to identify `Header Ext` length, see **Record Header - Detail**
  - `Size` is the number of bytes of payload
  - `Payload` is some record-specific payload data (`Size` bytes long)
  - `Pad` bytes are inserted after `Payload` to re-align to 32 bit boundaries
- - `Back Size` is the size of `HEADER+SIZE+PAYLOAD+PAD`, and is presumably present to allow efficient reverse seeking through footage
+ - `Back Size` is the size of `HEADER+HEADER EXT+SIZE+PAYLOAD+PAD`, and is presumably present to allow efficient reverse seeking through footage
 
 
 # Partition
@@ -79,3 +79,90 @@ Smart Event packets may be included throughout; these are assumed to be to do wi
 ## Seek Table
 
 When finalised, partitions end with a sorted map of Wall-Clock time -> I-frame offset (for fast seeking)
+
+# Record Header - Detail
+Record Headers start at 32-bit boundaries and are of variable length, starting with an 8 byte static header and then optional additional fields. The Format Code (bytes 4-5) define which additional fields are present.
+
+## Static Header
+### Bytes 0-3: Track
+
+```
++─────────────+──────────+──────────+
+│ Magic Byte  │ Track ID │ Checksum |
+│ Const 0xA0  │ 2B       │ 1B       │
++─────────────+──────────+──────────+
+```
+
+Checksum is an XOR of the Magic Byte and Track ID bytes (`0xA0 ^ TrackID[0] ^ TrackID[1]`)
+#### Examples
+
+| Bytes 0-3 (hex) | Track ID | Checksum | Record type      |
+| --------------- | -------- | -------- | ---------------- |
+| `a0 00 09 a9`   | 0x0009   | a9       | Partition header |
+| `a0 00 07 a7`   | 0x0007   | a7       | H.264 video      |
+| `a0 03 e8 4b`   | 0x03E8   | 4b       | AAC audio        |
+| `a0 03 eb 48`   | 0x03EB   | 48       | HEVC video       |
+| `a0 da 7e 04`   | 0xDA7E   | 04       | Clock sync       |
+| `a0 00 06 a6`   | 0x0006   | a6       | Skip packet      |
+
+### Bytes 4-5: Format Code
+
+Big-endian uint16. Controls header layout, frame metadata, and clock rate.
+
+#### Byte 4 (high byte) - Flag Bits
+
+| Bit | Mask | Name               | Meaning when set                                                                        |
+| --- | ---- | ------------------ | --------------------------------------------------------------------------------------- |
+| 7   | 0x80 | Extended header    | Extended header with per-field parsing. Always observed as set                          |
+| 6   | 0x40 | Unknown            | Always observed as set                                                                  |
+| 5   | 0x20 | Keyframe           | Always set, except on Video P Frames                                                    |
+| 4   | 0x10 | Has CTS            | CTS field present (only adds bytes when bit 3 is not set - see extended header fields). |
+| 3   | 0x08 | Set Sample Rate    | If set, set the track sample rate from this packet for this and subsequent packets      |
+| 2   | 0x04 | 64-bit DTS         | Signals 64-bit DTS; otherwise 32-bit DTS                                                |
+| 1   | 0x02 | Unknown            | Never observed to be set                                                                |
+| 0   | 0x01 | Unknown            | Always observed as set                                                                  |
+
+##### Observed Flag Combinations
+
+| Byte 4 | Binary     | Key | 64-bit DTS | Clock Rate | Usage                                                |
+| ------ | ---------- | --- | ---------- | ---------- | ---------------------------------------------------- |
+| `0xED` | `11101101` | Yes | Yes        | Yes        | Video keyframe                                       |
+| `0xCD` | `11001101` | No  | Yes        | Yes        | Video non-keyframe                                   |
+| `0xFD` | `11111101` | Yes | Yes        | Yes        | Audio frame, partition header (new format)           |
+| `0xF9` | `11111001` | Yes | No         | Yes        | Clock sync (old format)                              |
+| `0xF1` | `11110001` | Yes | No         | No         | Skip/padding packet, or: timelapse track 6 clock ref |
+
+#### Byte 5 (low byte) - Sample Rate Index
+
+Low nibble (bits 3-0) indexes into a fixed clock rate table. Upper nibble always observed as zero.
+
+| Index | Clock Rate (Hz) | Usage                                           |
+| ----- | --------------- | ----------------------------------------------- |
+| 0     | **Unknown**     | **Unknown**                                     |
+| 1     | (special)       | Read uint32 from stream instead of table lookup |
+| 2     | 1,000           | Milliseconds (Clock sync, timelapse)            |
+| 3     |                 | Unobserved                                      |
+| 4     |                 | Unobserved                                      |
+| 5     |                 | Unobserved                                      |
+| 6     | 16,000          | Audio (observed)                                |
+| 7     |                 | Unobserved                                      |
+| 8     |                 | Unobserved                                      |
+| 9     |                 | Unobserved                                      |
+| 10    | 44,100          | Audio (observed)                                |
+| 11    | 48,000          | Audio                                           |
+| 12    | 90,000          | Video (observed)                                |
+| 13    |                 | Unobserved                                      |
+| 14    |                 | Unobserved                                      |
+| 15    |                 | Unobserved                                      |
+
+### Bytes 6-7: Sequence Counter
+
+Big-endian uint16. Per-track counter, increments by 1 per record. Wraps at 0xFFFF. Discontinuities indicate dropped frames.
+
+## Additional Fields
+When the *Extended header* flag is set (which is the case for all observed packets), the remaining header is built by appending each of the following fields **in order**, skipping any whose condition is not met:
+
+1. **Literal Sample Rate** (4 bytes, uint32): if *Sample Rate Index == 1* ("special") - Holds a literal custom track sample rate value
+2. **64-bit DTS** (8 bytes, uint64): if *64-bit DTS flag* is set
+3. **32-bit DTS** (4 bytes, uint32): unless *64-bit DTS flag* is set
+4. **CTS** (4 bytes, uint32): if *Has CTS* flag is set **and** *Clock rate present* flag is not set - Only appears in timelapse files (with Format Code **0xF100**), and is the difference between DTS and PTS (it would allow for the use of B-Frames, although so far the only observed CTS is zero)
