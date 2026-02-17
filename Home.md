@@ -156,7 +156,7 @@ Low nibble (bits 3-0) indexes into a fixed clock rate table. Upper nibble always
 
 ### Bytes 6-7: Sequence Counter
 
-Big-endian uint16. Per-track counter, increments by 1 per record. Wraps at 0xFFFF. Discontinuities indicate dropped frames.
+Per-track unsigned sequence counter (wraps at 0xFFFF). Increments by 1 each packet, with discontinuities indicating dropped frames.
 
 ## Additional Fields
 When the *Extended header* flag is set (which is the case for all observed packets), the remaining header is built by appending each of the following fields **in order**, skipping any whose condition is not met:
