@@ -30,7 +30,7 @@ Observed type1_type2 values:
  - 0_timelapse: generated timelapse file (not yet mapped, unsupported)
  - 2_timelapse: generated timelapse file (not yet mapped, unsupported)
 
-# Record Structure
+# Record Structure - High Level
 
 Physically, UBV files are a simple list of Records with the following structure:
 ```
@@ -48,34 +48,34 @@ Where:
  - `Back Size` is the size of `HEADER+HEADER EXT+SIZE+PAYLOAD+PAD`, and is presumably present to allow efficient reverse seeking through footage
 
 
-# Partition
+## Partition
 Logically, a file is a sequence of `Partition` (which appears to represent a recording session), where each Partition contains one or more of the following packets:
  - Clock Sync
  - Video frame (I or P frame, as expected B frames are not used)
  - Audio frame
  - Skip packet (for deleted content)
 
-# Packet
+## Packet
 
-## AV Packets
+### AV Packets
 Audio and Video packets are most useful for our purposes. So far the following types have been observed:
 1. H.264 (Track 7) - length-prefixed NALs
 2. H.265 (HEVC) (Track 1003) - length-prefixed NALs
 3. AV1 (Track 1004) - not observed in samples yet, will likely contain AV1 OBUs **SAMPLES WANTED**
 4. AAC audio (Track 1000) - containing a single ADTS frame
 
-## Clock Sync Packets (`0xDA7E`)
+### Clock Sync Packets (`0xDA7E`)
 Partitions start with a Clock Sync packet; further clock sync packets are distributed throughout the partition. My working assumption is that they are inserted periodically, and at the point of any timecode discontinuity.
 
 Clock-sync records map between a DTS value and a wall-clock time, expressed as 4 bytes UNIX timestamp, and 4 bytes nanosecond part.
 `wall_clock_utc_millis = seconds_field * 1000 + (nanoseconds_field + 500000) / 1000000`
 
 
-## Smart Event packets
+### Smart Event packets
 
 Smart Event packets may be included throughout; these are assumed to be to do with AI detections. I've not mapped the payload structure yet, and this is not a high-priority since presumably anything contained within can be re-derived from analysing the AV stream.
 
-## Seek Table
+### Seek Table
 
 When finalised, partitions end with a sorted map of Wall-Clock time -> I-frame offset (for fast seeking)
 
