@@ -61,7 +61,7 @@ Logically, a file is a sequence of `Partition` (which appears to represent a rec
 Audio and Video packets are most useful for our purposes. So far the following types have been observed:
 1. H.264 (Track 7) - length-prefixed NALs
 2. H.265 (HEVC) (Track 1003) - length-prefixed NALs
-3. AV1 (Track 1004) - not observed in samples yet, will likely contain AV1 OBUs **SAMPLES WANTED**
+3. AV1 (Track 1004) - AV1 low-overhead bitstream OBUs
 4. AAC audio (Track 1000) - containing a single ADTS frame
 
 ### Clock Sync Packets (`0xDA7E`)
