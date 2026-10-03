@@ -41,7 +41,8 @@ Physically, UBV files are a simple list of Records with the following structure:
 ```
 
 Where:
- - `Header` must be parsed to identify `Header Ext` length, see **Record Header - Detail**
+ - `Header` is the fixed 8-byte record header
+ - `Header Ext` contains optional fields selected by the format code; some layouts omit it
  - `Size` is the number of bytes of payload
  - `Payload` is some record-specific payload data (`Size` bytes long)
  - `Pad` bytes are inserted after `Payload` to re-align to 32 bit boundaries
@@ -53,7 +54,8 @@ Logically, a file is a sequence of `Partition` (which appears to represent a rec
  - Clock Sync
  - Video frame (I or P frame, as expected B frames are not used)
  - Audio frame
- - Skip packet (for deleted content)
+ - Skip packet (reserved or skipped space)
+ - Seek index
 
 ## Packet
 
@@ -77,7 +79,16 @@ Smart Event packets may be included throughout; these are assumed to be to do wi
 
 ### Seek Table
 
-When finalised, partitions end with a sorted map of Wall-Clock time -> I-frame offset (for fast seeking)
+When finalised, Track-10 (`0x000A`) packets with format `F1 00` contain a keyframe seek index.
+
+From samples, the payload looks to be (unconfirmed):
+
+| Payload field | Size | Content |
+| --- | --- | --- |
+| Indexed span | 8 bytes | `uint64`, apparently the byte distance from the first indexed ClockSync to the index record |
+| Entries | 16 bytes each | ClockSync offset followed by wall-clock milliseconds since Unix epoch, both `uint64` |
+| Size | 4 bytes | `uint32`, entry count * 16 |
+
 
 # Record Header - Detail
 Record Headers start at 32-bit boundaries and are of variable length, starting with an 8 byte static header and then optional additional fields. The Format Code (bytes 4-5) define which additional fields are present.
@@ -103,10 +114,11 @@ Checksum is an XOR of the Magic Byte and Track ID bytes (`0xA0 ^ TrackID[0] ^ Tr
 | `a0 03 eb 48`   | 0x03EB   | 48       | HEVC video       |
 | `a0 da 7e 04`   | 0xDA7E   | 04       | Clock sync       |
 | `a0 00 06 a6`   | 0x0006   | a6       | Skip packet      |
+| `a0 00 0a aa`   | 0x000A   | aa       | Seek index       |
 
 ### Bytes 4-5: Format Code
 
-Big-endian uint16. Controls header layout, frame metadata, and clock rate.
+Big-endian uint16. Selects the header layout and, for timed records, encodes frame metadata and clock rate. The timed header fields and special packet layouts are described below.
 
 #### Byte 4 (high byte) - Flag Bits
 
@@ -129,7 +141,6 @@ Big-endian uint16. Controls header layout, frame metadata, and clock rate.
 | `0xCD` | `11001101` | No  | Yes        | Yes        | Video non-keyframe                                   |
 | `0xFD` | `11111101` | Yes | Yes        | Yes        | Audio frame, partition header (new format)           |
 | `0xF9` | `11111001` | Yes | No         | Yes        | Clock sync (old format)                              |
-| `0xF1` | `11110001` | Yes | No         | No         | Skip/padding packet, or: timelapse track 6 clock ref |
 
 #### Byte 5 (low byte) - Sample Rate Index
 
@@ -137,7 +148,7 @@ Low nibble (bits 3-0) indexes into a fixed clock rate table. Upper nibble always
 
 | Index | Clock Rate (Hz) | Usage                                           |
 | ----- | --------------- | ----------------------------------------------- |
-| 0     | **Unknown**     | **Unknown**                                     |
+| 0     | Unspecified     | No clock rate selected                          |
 | 1     | (special)       | Read uint32 from stream instead of table lookup |
 | 2     | 1,000           | Milliseconds (Clock sync, timelapse)            |
 | 3     |                 | Unobserved                                      |
@@ -159,9 +170,31 @@ Low nibble (bits 3-0) indexes into a fixed clock rate table. Upper nibble always
 Per-track unsigned sequence counter (wraps at 0xFFFF). Increments by 1 each packet, with discontinuities indicating dropped frames.
 
 ## Additional Fields
-When the *Extended header* flag is set (which is the case for all observed packets), the remaining header is built by appending each of the following fields **in order**, skipping any whose condition is not met:
+
+When the *Extended header* flag is set, the remaining header is built by appending each of the following fields **in order**, skipping any whose condition is not met:
 
 1. **Literal Sample Rate** (4 bytes, uint32): if *Sample Rate Index == 1* ("special") - Holds a literal custom track sample rate value
 2. **64-bit DTS** (8 bytes, uint64): if *64-bit DTS flag* is set
 3. **32-bit DTS** (4 bytes, uint32): unless *64-bit DTS flag* is set
-4. **CTS** (4 bytes, uint32): if *Has CTS* flag is set **and** *Clock rate present* flag is not set - Only appears in timelapse files (with Format Code **0xF100**), and is the difference between DTS and PTS (it would allow for the use of B-Frames, although so far the only observed CTS is zero)
+4. **CTS** (4 bytes, uint32): unknown if this appears in timed packets
+
+## Untimed Packets: `F1 00`
+
+Format code `0xF100` is used by the following special untimed packet types:
+
+- Track 10 (`0x000A`) — Seek Index: keyframe offsets and wall-clock timestamps
+- Track 6 (`0x0006`) — Skip: reserved/skipped space (e.g. deleted sections)
+
+Both packet types retain the usual static header but have no header extension, DTS, CTS, or clock-rate field.
+
+| Bytes | Field |
+| --- | --- |
+| 0 | Magic Byte `A0` |
+| 1–2 | Track ID (`uint16`); observed Seek Index `000A` and Skip `0006` |
+| 3 | XOR of first 3 bytes |
+| 4–5 | Format `F1 00` |
+| 6–7 | Sequence (`uint16`) |
+| 8–11 | Payload size (`uint32`) |
+| 12 onward | Payload, exactly the declared size |
+| Padding | 0–3 bytes to re-align to 32 bit boundary |
+| Final 4 | BACK_SIZE (`uint32`), excluding the trailer itself |
